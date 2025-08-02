@@ -266,11 +266,6 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 		int eol = indexOf(str, '\n');
 		if(eol > 0)
 		{
-			{
-				char temp[256] = {0};
-				memcpy(temp, str, eol);
-				printf("%s\n", temp);
-			}
 			char test = str[0];
 			char nextTest = str[1];
 
@@ -329,6 +324,137 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 
 }
 
+int cmp(int strLength, char *str)
+{
+	switch(strLength)
+	{
+		case 1:
+			{
+				if(str[0] == '0')
+				{
+					return(0b101010);
+				}
+				else if(str[0] == '1')
+				{
+					return(0b111111);
+				}
+				else if(str[0] == 'D')
+				{
+					return(0b001100);
+				}
+				else if(str[0] == 'A' || str[0] == 'M')
+				{
+					return(0b110000);
+				}
+			} break;
+		case 2:
+			{
+				if(str[0] == '-')
+				{
+					if(str[1] == '1')
+					{
+						return(0b111010);
+					}
+					else if(str[1] == 'A' || str[1] == 'M')
+					{
+						return(0b110011);
+					}
+					else if(str[1] == 'D')
+					{
+						return(0b001111);
+					}
+				}
+				else if(str[0] == '!')
+				{
+					if(str[1] == 'A' || str[1] == 'M')
+					{
+						return(0b110001);
+					}
+					else if(str[1] == 'D')
+					{
+						return(0b001101);
+					}
+				}
+
+			} break;
+		case 3:
+			{
+				if(strncmp(str, "D+1", 3) == 0)
+				{
+					return(0b011111);
+				}
+				else if(strncmp(str, "M+1", 3) == 0 || strncmp(str, "A+1", 3) == 0)
+				{
+					return(0b110111);
+				}
+				else if(strncmp(str, "D-1", 3) == 0)
+				{
+					return(0b001110);
+				}
+				else if(strncmp(str, "M-1", 3) == 0 || strncmp(str, "A-1", 3) == 0)
+				{
+					return(0b110010);
+				}
+				else if(strncmp(str, "D+A", 3) == 0 || strncmp(str, "D+M", 3) == 0)
+				{
+					return(0b000010);
+				}
+				else if(strncmp(str, "D-A", 3) == 0 || strncmp(str, "D-M", 3) == 0)
+				{
+					return(0b010011);
+				}
+				else if(strncmp(str, "A-D", 3) == 0 || strncmp(str, "M-D", 3) == 0)
+				{
+					return(0b000111);
+				}
+				else if(strncmp(str, "D&A", 3) == 0 || strncmp(str, "D&M", 3) == 0)
+				{
+					return(0b000000);
+				}
+				else if(strncmp(str, "D|A", 3) == 0 || strncmp(str, "D|M", 3) == 0)
+				{
+					return(0b010101);
+				}
+			} break;
+	}
+
+	return(0);
+}
+
+int jmp(int strLength, char *str)
+{
+	if(strncmp(str, "JGT", 3) == 0)
+	{
+		return(0b001);
+	}
+	else if(strncmp(str, "JEQ", 3) == 0)
+	{
+		return(0b010);
+	}
+	else if(strncmp(str, "JGE", 3) == 0)
+	{
+		return(0b011);
+	}
+	else if(strncmp(str, "JLT", 3) == 0)
+	{
+		return(0b100);
+	}
+	else if(strncmp(str, "JNE", 3) == 0)
+	{
+		return(0b101);
+	}
+	else if(strncmp(str, "JLE", 3) == 0)
+	{
+		return(0b110);
+	}
+	else if(strncmp(str, "JMP", 3) == 0)
+	{
+		return(0b111);
+	}
+
+	return(0);
+}
+
 int main(int argCount, char **args)
 {
 	if(argCount <= 1)
@@ -337,6 +463,7 @@ int main(int argCount, char **args)
 	}
 	else
 	{
+		
 		size_t permanentMemorySize = 64 * 1024 * 1024;
 		u8 *permanentMemory = (u8 *)malloc(permanentMemorySize);
 		memset(permanentMemory, 0, permanentMemorySize);
@@ -345,6 +472,18 @@ int main(int argCount, char **args)
 
 		char *targetFileName = args[1];
 		file_content srcContent = readFile(targetFileName);
+
+		int fileNameLen = strlen(targetFileName) - 4;
+		char *destFileName = pushArray(&arena, char, fileNameLen + 6);
+		memcpy(destFileName, targetFileName, fileNameLen);
+		strcat(destFileName, ".hack");
+
+		FILE *destFile = fopen(destFileName, "w");
+		if(!destFile)
+		{
+			return(-1);
+		}
+
 		if(srcContent.size > 0)
 		{
 			data_buffer firstParse = removeWhitespaceAndComments(&arena, srcContent.size, srcContent.buffer);
@@ -359,6 +498,7 @@ int main(int argCount, char **args)
 				u16 destBuffer[64] = {0};
 				char *buffer = firstParse.buffer;
 				int bufferIndex  = 0;
+				int currentAddressValue = 0;
 				for(bufferIndex = 0; bufferIndex < firstParse.size; ++bufferIndex)
 				{
 					char *str = buffer + bufferIndex;
@@ -372,15 +512,30 @@ int main(int argCount, char **args)
 							if(test == '@')
 							{
 								symbol_entry *symbol = getSymbol(&symbolTable, eol - 1, str + 1);
-								u16 address = (u16)symbol->address & 0xf;
-								destBuffer[destIndex++] = address;
+								if(symbol)
+								{
+									u16 address = (u16)symbol->address;
+									fwrite((char *)&address, sizeof(uint16_t), 1, destFile);
+									//destBuffer[destIndex++] = address;
+								}
+								else
+								{
+									currentAddressValue = atoi(str + 1);
+
+									int ababab = 0;
+								}
 							}
 							else
 							{
+								int dst = (1 << 15) | (1 << 14) | (1 << 13);
+								
 								int setter = indexOf(str, '=');
 								int otherDelim = indexOf(str, ';');
 								u16 header = ((1 << 3) - 1) << 13;
 								u16 d = 0;
+								int a = 0;
+								int c = 0;
+								int j = 0;
 								int leftOperand = 0;
 								for(leftOperand = 0; leftOperand < setter; ++leftOperand)
 								{
@@ -388,11 +543,6 @@ int main(int argCount, char **args)
 									if(testStr == 'M')
 									{
 										d |= (1 << 0);
-										if(setter > 0)
-										{
-											char *eval = str + setter + 1;
-											int abab = 0;
-										}
 									}
 									else if(testStr == 'D')
 									{
@@ -403,22 +553,71 @@ int main(int argCount, char **args)
 										d |= (1 << 2);
 									}
 								}
-
-								if(otherDelim < eol)
+								
+								bool isComp = false;
+								int index;
+								for(index = 0; index < eol; ++index)
 								{
-									int rightOperand = 0;
+									char testStr = str[index];
+									if(!isComp)
+									{
+										if(testStr == 'D')
+										{
+											d |= (1 << 1);
+										}
+										else if(testStr == 'A')
+										{
+											d |= (1 << 2);
+										}
+										else if(testStr == 'M')
+										{
+											d |= (1 << 0);
+										}
+										else if(testStr == '=')
+										{
+											isComp = true;
+											char *cmpEval = str + index + 1;
+											int cm = cmp(eol - index - 1, cmpEval);
+											c = cm & ((1 << 7) - 1);
+										}
+										else if(testStr == ';')
+										{
+											char *jmpEval = str + index + 1;
+											int jm = jmp(eol - index - 1, jmpEval);
+											j = jm & ((1 << 4) - 1);
+										}
+									}
+									else
+									{
+										if(testStr == 'A')
+										{
+											a = 0;
+										}
+										else if(testStr == 'M')
+										{
+											a = 1;
+										}
+									}
 								}
 
+								dst |= ((a & 1) << 12);
+								dst |= (c << 6);
+								dst |= (d << 3);
+								dst |= j;
+
+								//destBuffer[destIndex++] = dst;
+								fwrite((char *)&dst, sizeof(uint16_t), 1, destFile);
 							}
 						}
 						bufferIndex += eol;
 					}
 				}
+
 			}
-			int ababab = 0;
 		}
 		else
 		{
+			printf("srcContent size <= 0; could not load source file!\n");
 		}
 	}
 	return(0);
