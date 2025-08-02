@@ -5,6 +5,8 @@
 #include "stdbool.h"
 #include "main.h"
 
+//#define OUT_BINARY
+
 internal int indexOf(char *src, char test)
 {
 	int index = 0;
@@ -125,6 +127,7 @@ internal symbol_entry *getSymbol(symbol_table *table, int symbolNameLength, char
 		for(symbolIndex = 0; symbolIndex < ArrayCount(head->entries); ++symbolIndex)
 		{
 			symbol_entry *test = head->entries + symbolIndex;
+
 			if(test->nameLength < symbolNameLength) continue;
 			if(strncmp(test->name, symbolName, test->nameLength) == 0)
 			{
@@ -147,7 +150,9 @@ internal void addSymbol(memory_arena *arena, symbol_table *table, symbol_entry s
 		for(symbolIndex = 0; symbolIndex < ArrayCount(head->entries); ++symbolIndex)
 		{
 			symbol_entry *test = head->entries + symbolIndex;
+
 			if(test->nameLength == 0) break;
+			if(test->nameLength < symbol.nameLength) break;
 			if(strncmp(test->name, symbol.name, test->nameLength) == 0)
 			{
 				return;
@@ -260,6 +265,50 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 	int contentIndex = 0;
 	char *buffer = srcContent.buffer;
 	symbol_entry *labelSymbol = 0;
+
+	{
+		int line = 0;
+
+		for(contentIndex = 0; contentIndex < srcContent.size; ++contentIndex)
+		{
+			char *str = buffer + contentIndex;
+			int eol = indexOf(str, '\n');
+			int check = indexOf(str, '(');
+			int comment = indexOf(str, '/');
+
+			if(eol == -1)
+			{
+				eol = srcContent.size - contentIndex;
+			}
+			if(str[0] == '@' && str[1] <= '9')
+			{
+				contentIndex += eol;
+				continue;
+			}
+			if((comment > eol || comment == -1) && check < eol)
+			{
+
+				int endCheck = indexOf(str, ')');
+				if(endCheck > 0)
+				{
+					char *name = pushArray(arena, char, eol);
+					memcpy(name, str + 1, endCheck - 1);
+
+					symbol_entry entry = symbolEntry(endCheck - 1, name, 0, line, line);
+
+					addSymbol(arena, symbolTable, entry);			
+				}
+			}
+			if((comment > eol || comment == -1) && eol > 0)
+			{
+				line++;
+			}
+
+			contentIndex += eol;
+		}
+	}
+
+
 	for(contentIndex = 0; contentIndex < srcContent.size; ++contentIndex)
 	{
 		char *str = buffer + contentIndex;
@@ -284,13 +333,6 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 
 						addSymbol(arena, symbolTable, entry);
 					}
-						
-					if(labelSymbol)
-					{
-						labelSymbol->address = *lineCount;
-						labelSymbol->endAddress = *lineCount;
-						labelSymbol = 0;
-					}
 				}
 				(*lineCount)++;
 			}
@@ -301,6 +343,7 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 				if(end > 0)
 				{
 					symbol_entry *target = getSymbol(symbolTable, end, symbolName);
+
 					if(!target)
 					{
 						char *name = pushArray(arena, char, end + 1);
@@ -309,8 +352,11 @@ parseSymbols(memory_arena *arena, symbol_table *symbolTable, data_buffer srcCont
 
 						addSymbol(arena, symbolTable, symbol);
 					}
-
-					labelSymbol = target;
+					else
+					{
+						target->address = *lineCount;
+						target->endAddress = *lineCount;
+					}
 				}
 			}
 			else
@@ -455,6 +501,19 @@ int jmp(int strLength, char *str)
 	return(0);
 }
 
+void binToStr(uint16_t bin, FILE *out)
+{
+	int index = 0;
+	char temp[16] = {0};
+	int tempIndex = 0;
+	for(index = 15; index >= 0; --index)
+	{
+		char val = (bin >> index) & 1;
+		temp[tempIndex++] = val + '0';
+	}
+	fwrite((char *)temp, sizeof(char), ArrayCount(temp), out);
+}
+
 int main(int argCount, char **args)
 {
 	if(argCount <= 1)
@@ -499,30 +558,55 @@ int main(int argCount, char **args)
 				char *buffer = firstParse.buffer;
 				int bufferIndex  = 0;
 				int currentAddressValue = 0;
+				bool eof = false;
 				for(bufferIndex = 0; bufferIndex < firstParse.size; ++bufferIndex)
 				{
 					char *str = buffer + bufferIndex;
 					int eol = indexOf(str, '\n');
+					if(eol == -1)
+					{
+						eof = true;
+						//eol = firstParse.size - bufferIndex;
+						eol = strlen(str);
+					}
 					if(eol > 0)
 					{
 						char test = str[0];
 						if(test != '(')
 						{
-
 							if(test == '@')
 							{
 								symbol_entry *symbol = getSymbol(&symbolTable, eol - 1, str + 1);
+								if(strncmp(str + 1, "27058", 6) == 0)
+								{
+									int ababab = 0;
+								}
 								if(symbol)
 								{
 									u16 address = (u16)symbol->address;
+#ifdef OUT_BINARY
 									fwrite((char *)&address, sizeof(uint16_t), 1, destFile);
+#else
+									binToStr(address, destFile);
+#endif
 									//destBuffer[destIndex++] = address;
 								}
 								else
 								{
 									currentAddressValue = atoi(str + 1);
+#ifdef OUT_BINARY
+									fwrite((char *)&currentAddressValue, sizeof(uint16_t), 1, destFile);
+#else
+									binToStr(currentAddressValue, destFile);
+#endif
 
 									int ababab = 0;
+								}
+
+								if(!eof)
+								{
+									char nl = '\n';
+									fwrite((char *)&nl, sizeof(char), 1, destFile);
 								}
 							}
 							else
@@ -536,23 +620,6 @@ int main(int argCount, char **args)
 								int a = 0;
 								int c = 0;
 								int j = 0;
-								int leftOperand = 0;
-								for(leftOperand = 0; leftOperand < setter; ++leftOperand)
-								{
-									char testStr = str[leftOperand];
-									if(testStr == 'M')
-									{
-										d |= (1 << 0);
-									}
-									else if(testStr == 'D')
-									{
-										d |= (1 << 1);
-									}
-									else if(testStr == 'A')
-									{
-										d |= (1 << 2);
-									}
-								}
 								
 								bool isComp = false;
 								int index;
@@ -563,21 +630,59 @@ int main(int argCount, char **args)
 									{
 										if(testStr == 'D')
 										{
-											d |= (1 << 1);
+											if(otherDelim != -1 && otherDelim < eol)
+											{
+												char *cmpEval = str + index;
+												int cm = cmp(otherDelim, cmpEval);
+												c = cm & ((1 << 7) - 1);
+											}
+											else
+											{
+												d |= (1 << 1);
+											}
 										}
 										else if(testStr == 'A')
 										{
-											d |= (1 << 2);
+											if( otherDelim != -1 && otherDelim < eol)
+											{
+												char *cmpEval = str + index + 1;
+												int cm = cmp(otherDelim, cmpEval);
+												c = cm & ((1 << 7) - 1);
+											}
+											else
+											{
+												d |= (1 << 2);
+											}
 										}
 										else if(testStr == 'M')
 										{
-											d |= (1 << 0);
+											if(otherDelim != -1 &&  otherDelim < eol)
+											{
+												char *cmpEval = str + index + 1;
+												int cm = cmp(otherDelim, cmpEval);
+												c = cm & ((1 << 7) - 1);
+											}
+											else
+											{
+												d |= (1 << 0);
+											}
 										}
 										else if(testStr == '=')
 										{
 											isComp = true;
 											char *cmpEval = str + index + 1;
-											int cm = cmp(eol - index - 1, cmpEval);
+											int cm = 0;
+											if( otherDelim != -1 && otherDelim < eol)
+											{
+												cm = cmp(otherDelim, cmpEval);
+												char *jmpEval = str + index + 1;
+												int jm = jmp(otherDelim - 1, jmpEval);
+												j = jm & ((1 << 4) - 1);
+											}
+											else
+											{
+												cm = cmp(eol - index - 1, cmpEval);
+											}
 											c = cm & ((1 << 7) - 1);
 										}
 										else if(testStr == ';')
@@ -585,6 +690,16 @@ int main(int argCount, char **args)
 											char *jmpEval = str + index + 1;
 											int jm = jmp(eol - index - 1, jmpEval);
 											j = jm & ((1 << 4) - 1);
+											index += eol - index - 1;
+										}
+										else if(testStr == '0')
+										{
+											if(otherDelim != -1 &&  otherDelim < eol)
+											{
+												char *cmpEval = str + index;
+												int cm = cmp(otherDelim, cmpEval);
+												c = cm & ((1 << 7) - 1);
+											}
 										}
 									}
 									else
@@ -606,10 +721,23 @@ int main(int argCount, char **args)
 								dst |= j;
 
 								//destBuffer[destIndex++] = dst;
+#ifdef OUT_BINARY
 								fwrite((char *)&dst, sizeof(uint16_t), 1, destFile);
+#else
+								binToStr(dst, destFile);
+#endif
+
+								if(!eof)
+								{
+									char nl = '\n';
+									fwrite((char *)&nl, sizeof(char), 1, destFile);
+								}
 							}
+
+
 						}
 						bufferIndex += eol;
+
 					}
 				}
 
